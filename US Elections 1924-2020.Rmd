@@ -1,0 +1,204 @@
+---
+title: "Electoral College vs Popular Vote: A Historical Analysis (1924–2020)"
+author: "Riya Batta and Shlok Pathak" 
+date: "2026-04-20"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Introduction
+
+The Electoral College has long been debated as a mechanism for electing the President of the United States. Critics argue that it can produce outcomes that diverge from the national popular vote, raising questions about fairness and representation.
+
+This project investigates how the relationship between the Electoral College and the popular vote has evolved over the past century. Specifically, we examine whether discrepancies between the two systems have become more frequent or more pronounced over time.
+
+## Research Question
+How has the gap between Electoral College outcomes and the popular vote changed over the past 100 years?
+
+## Data
+
+The dataset consists of U.S. presidential election results from 1924 to 2020. Key variables include:
+
+- Popular vote margin (% difference between top candidates)
+- Electoral vote margin (% difference in electoral votes)
+- Gap between the two margins
+- Winning party
+
+## Data Preparation
+```{r data preparation}
+library(tidyverse)
+library(janitor)
+library(scales)
+library(plotly)
+library(patchwork)
+library(ggrepel)
+data <- read_csv("us_elections_1924_2020.csv") %>%
+  clean_names()
+
+# Convert percent strings to numeric
+data <- data %>%
+  mutate(
+    election_year = as.numeric(election_year),
+    
+    popular_margin = parse_number(popular_margin),
+    electoral_margin = parse_number(electoral_margin),
+    gap = parse_number(margin_difference_e_p),
+    
+    winner_party = case_when(
+      winner == "D" ~ "Democrat",
+      winner == "R" ~ "Republican",
+      TRUE ~ "Other"
+    )
+  )
+
+party_colors <- c("Democrat" = "#2E74C0", "Republican" = "#D64545")
+```
+
+## Popular vs Electoral Vote Margins
+```{r graph 1}
+p1 <- ggplot(data, aes(x = election_year, y = popular_margin)) +
+  geom_line(color = "black", size = 1.2) +
+  geom_area(fill = "lightblue", alpha = 0.4) +
+  labs(
+    title = "Popular Vote Margin Over Time",
+    x = "Election Year",
+    y = "Popular Vote Margin (%)"
+  ) +
+  theme_minimal()
+
+p2 <- ggplot(data, aes(x = election_year, y = electoral_margin)) +
+  geom_line(color = "black", size = 1.2) +
+  geom_area(fill = "pink", alpha = 0.4) +
+  labs(
+    title = "Electoral College Margin Over Time",
+    x = "Election Year",
+    y = "Electoral Vote Margin (%)"
+  ) +
+  theme_minimal()
+
+p1 / p2
+# This visualization compares how the margins of victory differ between the popular vote and the Electoral College. While both measures generally move in the same direction, the Electoral College margin is often larger, indicating that it tends to amplify the winner’s victory.
+```
+
+## Gap Between Electoral and Popular Vote
+```{r graph 2}
+ggplot(data, aes(x = election_year, y = gap, fill = winner_party)) +
+  geom_col() +
+  geom_text(
+  data = data %>% filter(abs(gap) > 10),
+  aes(label = election_year),
+  vjust = -0.5,
+  size = 3
+) + 
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  scale_fill_manual(values = party_colors) +
+  labs(
+    title = "Difference Between Electoral and Popular Vote Margins",
+    subtitle = "Positive values indicate Electoral College amplification",
+    x = "Election Year",
+    y = "Margin Difference (%)",
+    fill = "Winning Party"
+  ) +
+  theme_minimal()
+# This graph directly measures the difference between Electoral College and popular vote margins. Positive values indicate that the Electoral College amplified the winner’s margin, while negative values indicate divergence from the popular vote. Several elections show particularly large gaps, suggesting that the Electoral College can significantly distort the magnitude of electoral outcomes.
+```
+
+## Mismatch Elections
+```{r graph 3}
+data <- data %>%
+  mutate(
+    mismatch = ifelse(
+      (popular_margin > 0 & electoral_margin < 0) |
+      (popular_margin < 0 & electoral_margin > 0),
+      1, 0
+    )
+  )
+
+ggplot(data, aes(x = election_year, y = 0)) +
+  geom_point(color = "gray70", size = 2) +
+  geom_point(data = filter(data, mismatch == 1),
+             color = "red", size = 4) +
+  geom_text(data = filter(data, mismatch == 1),
+            aes(label = election_year), vjust = -1) +
+  annotate("text", x = 1950, y = 0.2,
+           label = "Red = Electoral College ≠ Popular Vote winner",
+           size = 3.5) +
+  labs(
+    title = "Mismatch Elections",
+    x = "Election Year",
+    y = ""
+  ) +
+  theme_minimal() +
+  theme(axis.text.y = element_blank(),
+        axis.ticks.y = element_blank())
+
+# This visualization highlights elections where the Electoral College winner differed from the popular vote winner. These cases are rare but significant, demonstrating moments where the electoral system produces outcomes that contradict the national vote.
+```
+
+## Relationship Between Margins
+```{r graph 4}
+cor_val <- cor(data$popular_margin, data$electoral_margin)
+
+ggplot(data, aes(x = popular_margin, y = electoral_margin, color = winner_party)) +
+  geom_point(size = 3) +
+  geom_smooth(method = "lm", se = FALSE, color = "black") +
+  geom_text_repel(aes(label = election_year)) +
+  scale_color_manual(values = party_colors) +
+  annotate("text",
+           x = min(data$popular_margin),
+           y = max(data$electoral_margin),
+           label = paste("Correlation =", round(cor_val, 2)),
+           hjust = 0) +
+  labs(
+    title = "Relationship Between Popular and Electoral Vote Margins",
+    x = "Popular Vote Margin (%)",
+    y = "Electoral Vote Margin (%)",
+    color = "Winning Party"
+  ) +
+  theme_minimal()
+# This scatter plot shows a strong positive relationship between popular vote margins and Electoral College margins. However, the slope suggests that Electoral College outcomes are often more extreme, reinforcing the idea that the system amplifies victories rather than reflecting them proportionally.
+```
+
+## Interactive Visualization
+```{r interactivity}
+model <- lm(electoral_margin ~ popular_margin, data = data)
+
+data$residuals <- resid(model)
+
+p <- ggplot(data, aes(
+  x = election_year,
+  y = residuals,
+  fill = winner_party,
+  text = paste(
+    "Election Year:", election_year,
+    "<br>Unexpected Electoral Effect:", round(residuals, 2), "%",
+    "<br>Popular Margin:", round(popular_margin, 2), "%",
+    "<br>Electoral Margin:", round(electoral_margin, 2), "%",
+    "<br>Winning Party:", winner_party
+  )
+)) +
+  geom_col() +
+  scale_fill_manual(values = c("Democrat" = "#2E74C0", "Republican" = "#D64545")) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  labs(
+    title = "Elections with Unusually Large Electoral College Effects",
+    subtitle = "Values show deviation from expected relationship between popular and electoral margins",
+    x = "Election Year",
+    y = "Unexpected Electoral Effect (%)",
+    fill = "Winning Party"
+  ) +
+  theme_minimal()
+
+ggplotly(p, tooltip = "text")
+
+# This graph shows how far each election deviates from the expected relationship between popular and electoral vote margins. Large values indicate elections where the Electoral College behaved unusually compared to historical patterns.
+```
+
+## Conclusion
+
+Overall,the Electoral College consistently reflects the direction of the popular vote, but systematically amplifies its magnitude, and in rare cases, contradicts it entirely. In some cases, it can produce outcomes that diverge significantly from the popular vote, raising questions about representation. 
+
+While these discrepancies are not constant, their presence—especially in modern elections—suggests that the relationship between the two systems remains an important area of political and statistical analysis.
